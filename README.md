@@ -1,45 +1,91 @@
-This is a [Next.js](https://nextjs.org/) template to use when reporting a [bug in the Next.js repository](https://github.com/vercel/next.js/issues) with the `app/` directory.
+# Prerendered pages: one inline Flight script per React write since Next.js 16.5
 
-## Getting Started
+Created from the official [`reproduction-template`](https://github.com/vercel/next.js/tree/canary/examples/reproduction-template).
 
-These are the steps you should follow when creating a bug report:
+A prerendered App Router page carries its RSC (Flight) payload as inline
+`<script>self.__next_f.push([1,"…"])</script>` tags. Since 16.5 the prerendered HTML contains one
+such script per write React makes to the Flight stream (about 4–5 KB each) instead of one per
+~64–77 KB of payload — about 17× more inline scripts for the same payload. The same tree rendered
+per request (`force-dynamic`) is emitted as a single script on every version.
 
-- Bug reports must be verified against the `next@canary` release. The canary version of Next.js ships daily and includes all features and fixes that have not been released to the stable version yet. Think of canary as a public beta. Some issues may already be fixed in the canary version, so please verify that your issue reproduces before opening a new issue. Issues not verified against `next@canary` will be closed after 30 days.
-- Make sure your issue is not a duplicate. Use the [GitHub issue search](https://github.com/vercel/next.js/issues) to see if there is already an open issue that matches yours. If that is the case, upvoting the other issue's first comment is desirable as we often prioritize issues based on the number of votes they receive. Note: Adding a "+1" or "same issue" comment without adding more context about the issue should be avoided. If you only find closed related issues, you can link to them using the issue number and `#`, eg.: `I found this related issue: #3000`.
-- If you think the issue is not in Next.js, the best place to ask for help is our [Discord community](https://nextjs.org/discord) or [GitHub discussions](https://github.com/vercel/next.js/discussions). Our community is welcoming and can often answer a project-related question faster than the Next.js core team.
-- Make the reproduction as minimal as possible. Try to exclude any code that does not help reproducing the issue. E.g. if you experience problems with Routing, including ESLint configurations or API routes aren't necessary. The less lines of code is to read through, the easier it is for the Next.js team to investigate. It may also help catching bugs in your codebase before publishing an issue.
-- Don't forget to create a new repository on GitHub and make it public so that anyone can view it and reproduce it.
+## What was added to the template
 
-## How to use this template
+- `app/big-table.tsx` — a large tree of Server Components (a generated table, 10,000 rows by
+  default; set `ROWS` to change it) plus one small Client Component (`app/counter.tsx`).
+- `app/static-page/page.tsx` — renders it as a prerendered (static) route.
+- `app/dynamic-page/page.tsx` — the same tree with `export const dynamic = 'force-dynamic'`.
+- `scripts/count-inline-flight.mjs` and the `count` npm script — starts `next start`, fetches both
+  routes and counts the inline `self.__next_f.push([1,"…"])` scripts and their payload size.
 
-Execute [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app) with [npm](https://docs.npmjs.com/cli/init), [Yarn](https://yarnpkg.com/lang/en/docs/cli/create/), or [pnpm](https://pnpm.io) to bootstrap the example:
-
-```bash
-npx create-next-app --example reproduction-template reproduction-app
-```
-
-```bash
-yarn create next-app --example reproduction-template reproduction-app
-```
+## Steps
 
 ```bash
-pnpm create next-app --example reproduction-template reproduction-app
+npm install
+npm run build
+npm run count        # PORT=3001 npm run count to use another port
 ```
 
-## Learn More
+To test another version: `npm install next@16.5.1 --save-exact` (or `next@16.4.6`), then build and
+count again.
 
-To learn more about Next.js, take a look at the following resources:
+## Results
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-- [How to Contribute to Open Source (Next.js)](https://www.youtube.com/watch?v=cuoNzXFLitc) - a video tutorial by Lee Robinson
-- [Triaging in the Next.js repository](https://github.com/vercel/next.js/blob/canary/contributing.md#triaging) - how we work on issues
-- [CodeSandbox](https://codesandbox.io/s/github/vercel/next.js/tree/canary/examples/reproduction-template) - Edit this repository on CodeSandbox
+Inline flight scripts in the response (payload 7,925 KB in every case):
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js/) - your feedback and contributions are welcome!
+| next | `/static-page` (prerendered) | median script payload (chars) | `/dynamic-page` (`force-dynamic`) |
+| --- | ---: | ---: | ---: |
+| 16.4.6 | 106 | 76,968 | 1 |
+| 16.5.0-canary.26 | 106 | 76,968 | 1 |
+| 16.5.0-canary.27 | 1,772 | 4,769 | 1 |
+| 16.5.1 | 1,772 | 4,769 | 1 |
+| 16.6.0-canary.8 | 1,772 | 4,769 | 1 |
 
-## Deployment
+First affected canary: `16.5.0-canary.27`, whose release notes include vercel/next.js#100142; `16.5.0-canary.26` is unaffected.
 
-If your reproduction needs to be deployed, the easiest way is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+The count grows linearly with the payload: with `ROWS=100` (81 KB) the prerendered page has
+1 script on 16.4.6 and 22 on 16.5.1. `next build --webpack` gives the same counts as Turbopack.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Measured with Node.js 24.23.0, react / react-dom 19.3.1.
+
+## Measured on real phones
+
+The repro was built three times (16.4.6, 16.5.1 and 16.6.0-canary.8), served with `next start`, and loaded on two Android phones in Chrome 158 over USB (`adb reverse`, the same brotli-compressing proxy for every build).
+
+- **Runs:** every run is a fresh load with the cache disabled. Builds are interleaved, with the order rotated on each run, and metrics are read through the Chrome DevTools Protocol.
+- **Taps:** on the Galaxy they are real `adb shell input tap` events. On the Redmi they are DevTools touch events, because MIUI blocks `adb` input injection without a SIM.
+- **Redmi preconditions:** a run started only on a fresh tab, with ≥ 2 GB free RAM, CPU cores at full clock and under 50 °C, and an idle host.
+
+Medians, with min–max in brackets.
+
+**`/static-page` (prerendered, ≈7.9 MB RSC payload)**
+
+| | 16.4.6 | 16.5.1 | 16.6.0-canary.8 |
+|---|---|---|---|
+| inline `self.__next_f.push` scripts | 106 | 1,772 | 1,772 |
+| **Galaxy S25 Ultra** (Snapdragon 8 Elite), n = 6 | | | |
+| DOMContentLoaded | 754 ms (689–823) | 817 ms (737–859) | 758 ms (729–803) |
+| counter hydrated (React `onClick` attached) | 884 ms (843–999) | 911 ms (865–1,005) | 905 ms (777–983) |
+| Total Blocking Time | 141 ms | 142 ms | 143 ms |
+| INP, tap ≈ 0.5 s after load | 524 ms (352–752) | 728 ms (640–784) | 720 ms (360–880) |
+| INP, tap after the page settled | 184 ms | 184 ms | 184 ms |
+| **Redmi Note 10 Pro** (Snapdragon 732G), n = 8 | | | |
+| DOMContentLoaded | 3,002 ms (2,895–3,131) | 3,231 ms (3,075–3,345) | 3,276 ms (3,019–3,338) |
+| counter hydrated (React `onClick` attached) | 3,565 ms (3,456–3,681) | 3,797 ms (3,657–3,928) | 3,844 ms (3,624–3,917) |
+| Total Blocking Time | 557 ms | 539 ms | 542 ms |
+| INP, tap ≈ 0.7–0.85 s after load | 1,788 ms (1,600–2,120) | 1,892 ms (1,720–2,000) | 1,932 ms (1,584–2,112) |
+| INP, tap after the page settled | 840 ms | 836 ms | 840 ms |
+
+**Same version, same payload: one inline script vs. many** (16.5.1, `/dynamic-page` vs. `/static-page`)
+
+| | `/static-page` (1,772 scripts) | `/dynamic-page` (1 script) |
+|---|---|---|
+| Galaxy S25 Ultra: DOMContentLoaded / hydrated (n = 6 / 4) | 817 / 911 ms | 725 / 824 ms |
+| Redmi Note 10 Pro: DOMContentLoaded / hydrated (n = 8 / 4) | 3,231 / 3,797 ms | 2,882 / 3,403 ms (−11% / −10%) |
+
+What this shows:
+
+- **Galaxy S25 Ultra:** no difference beyond run-to-run variation between 16.4.6 and 16.5.x.
+- **Redmi Note 10 Pro:** DOMContentLoaded and hydration are 7–9% later on 16.5.x. The ranges only just touch, so this is consistent but not decisive across versions.
+- **On the Redmi, on 16.5.1 alone**, the same payload delivered as one script (the dynamic route) loads and hydrates 10–11% sooner than as 1,772 scripts, beyond run-to-run variation. That isolates the cost of the script count itself. On the Galaxy the same comparison stays within run-to-run variation.
+- **Unchanged on every build:** Total Blocking Time and taps after the page settled.
+- **Third-party scripts can amplify it a lot.** On the same Redmi, a larger production page (≈12 MB payload, 4,187 inline scripts on 16.5.x) that also runs a tag manager reached DOMContentLoaded about 4 s later on 16.5.x than on 16.4.6. The medians were 6.2 s vs 2.2 s (n = 6), while first paint, hydration and tap responses were unchanged. With the tag manager blocked, the same page measured 2.3 s vs 1.8 s (n = 4, ranges overlap), so the tag manager accounts for most of that delay. Our working explanation is that it does work for each inline script as the page is parsed; we haven't identified which tag does it. That case is not part of this repro.

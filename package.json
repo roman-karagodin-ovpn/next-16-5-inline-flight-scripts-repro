@@ -3,7 +3,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "count": "node scripts/count-inline-flight.mjs"
   },
   "dependencies": {
     "next": "canary",
@@ -11,8 +12,8 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/node": "^22",
+    "@types/node": "^24",
     "@types/react": "^19",
-    "typescript": "^5"
+    "typescript": "^7.0"
   }
 }
